@@ -1,7 +1,13 @@
-# Claude 锁区防封规则集（建议策略：美国节点）
+# Claude 锁区防封及首次验证配套域名（全部锁在同一美国节点）
 DOMAIN-SUFFIX,claude.ai
+DOMAIN-SUFFIX,claude.com
 DOMAIN-SUFFIX,anthropic.com
 DOMAIN-SUFFIX,claudeusercontent.com
 DOMAIN-SUFFIX,challenges.cloudflare.com
+DOMAIN-SUFFIX,cloudflareinsights.com
+DOMAIN,anthropic.auth0.com
 DOMAIN-SUFFIX,intercom.io
+DOMAIN-SUFFIX,intercomcdn.com
+DOMAIN-SUFFIX,intercomassets.com
 DOMAIN-SUFFIX,statsig.com
+DOMAIN,o33249.ingest.sentry.io
