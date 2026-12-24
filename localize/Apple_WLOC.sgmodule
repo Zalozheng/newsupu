@@ -8,4 +8,4 @@ WLOC Save = type=http-request,pattern=^https?:\/\/(?:gs-loc\.apple\.com|gsp-ssl\
 Apple WLOC = type=http-response,pattern=^https?:\/\/(?:gs-loc\.apple\.com|gsp-ssl\.ls\.apple\.com)\/clls\/wloc,requires-body=1,binary-body-mode=1,max-size=0,timeout=30,script-path=https://raw.githubusercontent.com/Zalozheng/newsupu/main/wloc.js,argument=longitude=-122.160670&latitude=37.444786&accuracy=25
 
 [MITM]
-hostname = %APPEND% gs-loc.apple.com
+hostname = %APPEND% gs-loc.apple.com, gsp-ssl.ls.apple.com
