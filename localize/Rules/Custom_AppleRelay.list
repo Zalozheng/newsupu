@@ -1,0 +1,7 @@
+# Apple Intelligence / Siri / iCloud+ 中转隐私服务
+DOMAIN-SUFFIX,apple-relay.akamaized.net
+DOMAIN-SUFFIX,apple-relay.apple.com
+DOMAIN-SUFFIX,apple-relay.cloudflare.com
+DOMAIN-SUFFIX,apple-relay.fastly-edge.com
+# CNAME for apple-relay.apple.com 域名解析
+DOMAIN-SUFFIX,apple-relay.mask.apple-dns.net
