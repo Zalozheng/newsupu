@@ -401,8 +401,27 @@ else
       cp -f "$LOCAL_SCRIPTS/"*.js "$ICLOUD_SCRIPT_DIR/"
       echo "  [OK] 已同步脚本至: $ICLOUD_SCRIPT_DIR"
     fi
-    cp -f "$OUT_CONF" "$ICLOUD_SR_DIR/$OUT_NAME"
-    echo "  [OK] 已覆盖同步至: $ICLOUD_SR_DIR/$OUT_NAME"
+    python3 - "$OUT_CONF" "$ICLOUD_SR_DIR/$OUT_NAME" <<'PYCA'
+import os, re, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "r", encoding="utf-8") as f:
+    src_text = f.read()
+ca_lines = []
+if os.path.exists(dst):
+    with open(dst, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if re.match(r"^\s*ca-(?:passphrase|p12)\s*=\s*\S+", line):
+                ca_lines.append(line.rstrip("\r\n"))
+if ca_lines:
+    src_lines = [l for l in src_text.splitlines() if not re.match(r"^\s*ca-(?:passphrase|p12)\s*=", l)]
+    src_lines.extend(ca_lines)
+    out_text = "\n".join(src_lines) + "\n"
+else:
+    out_text = src_text
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(out_text)
+print(f"  [OK] 已同步至: {dst}" + ("（已自动保留原有 CA 证书）" if ca_lines else "（注意：目标配置尚未包含 CA 证书，请在 Shadowrocket 中生成/信任）"))
+PYCA
   fi
 
   echo ""
