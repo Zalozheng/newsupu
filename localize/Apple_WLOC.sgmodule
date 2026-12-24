@@ -3,7 +3,7 @@
 #!system=ios,macos
 
 [Script]
-WLOC NoGzip = type=http-request,pattern=^https?:\/\/(?:gs-loc\.apple\.com|gsp-ssl\.ls\.apple\.com)\/clls\/wloc,requires-body=0,script-path=https://raw.githubusercontent.com/Zalozheng/newsupu/main/wloc.js
+# 已移除 WLOC NoGzip（Shadowrocket build 3488 对 POST /clls/wloc 挂 http-request 脚本会卡死 pending body 导致 3 秒超时）
 WLOC Save = type=http-request,pattern=^https?:\/\/(?:gs-loc\.apple\.com|gsp-ssl\.ls\.apple\.com)\/wloc-settings\/save,requires-body=0,script-path=https://raw.githubusercontent.com/Zalozheng/newsupu/main/wloc.js
 Apple WLOC = type=http-response,pattern=^https?:\/\/(?:gs-loc\.apple\.com|gsp-ssl\.ls\.apple\.com)\/clls\/wloc,requires-body=1,binary-body-mode=1,max-size=0,timeout=30,script-path=https://raw.githubusercontent.com/Zalozheng/newsupu/main/wloc.js,argument=longitude=-122.160670&latitude=37.444786&accuracy=25
 
