@@ -3,8 +3,6 @@ DOMAIN-SUFFIX,maps.apple
 DOMAIN,bag.itunes.apple.com
 DOMAIN,api.apple-cloudkit.com
 DOMAIN,gateway.icloud.com
-DOMAIN,gs-loc-cn.apple.com
-DOMAIN,gs-loc.apple.com
 DOMAIN-SUFFIX,ls.apple.com
 DOMAIN,configuration.apple.com
 DOMAIN-SUFFIX,apple-mapkit.com
