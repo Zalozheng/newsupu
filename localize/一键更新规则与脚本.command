@@ -2,11 +2,11 @@
 # Shadowrocket 配置一键编译 / 全量更新 / 仅更新脚本 / 去重清理工具（macOS 单命令交互版）
 # 模式说明：
 #   [1] 仅编译（优先用本地 Rules/Scripts 缓存，缺失自动补下载）
-#   [2] 全量更新并编译（重新拉取模板中全部远程规则集与脚本）
+#   [2] 更新规则并编译（不替换定位脚本）
 #   [3] 仅更新 JS 脚本（只拉取模板中远程脚本并同步到 iCloud Script/）
 #   [4] 清理重复规则（排在前面的规则优先保留，自动删除后面重复及被前序 DOMAIN-SUFFIX 覆盖的冗余域名/IP，并同步到 localize 与 iCloud）
 
-set -u
+set -eu
 
 LOCAL_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOCAL_SCRIPTS="$LOCAL_DIR/Scripts"
@@ -15,7 +15,7 @@ TEMPLATE_CONF="$LOCAL_DIR/template.conf"
 OUT_NAME="autossr_local.conf"
 OUT_CONF="$LOCAL_DIR/$OUT_NAME"
 
-TARGET_LOCALIZE_DIR="/Users/zalo/newsupu/localize"
+PROFILE_NAME="autossr_Siri.conf"
 ICLOUD_SR_DIR="$HOME/Library/Mobile Documents/iCloud~com~liguangming~Shadowrocket/Documents"
 ICLOUD_SCRIPT_DIR="$ICLOUD_SR_DIR/Script"
 
@@ -36,7 +36,7 @@ MODE="${1:-}"
 if [[ -z "$MODE" ]]; then
   echo "请选择执行模式："
   echo "  [1] 仅编译（检查本地 Rules/Scripts，已有就不下载，缺失自动补下）"
-  echo "  [2] 全量更新并编译（重新从 GitHub 拉取模板中全部规则与脚本）"
+  echo "  [2] 更新规则并编译（保留本地地图与定位脚本）"
   echo "  [3] 仅更新 JS 脚本（只拉取远程脚本并同步到 iCloud Script/）"
   echo "  [4] 清理重复域名/IP 等冗余规则（顶部优先保留，自动删除后方重复项并同步）"
   echo ""
@@ -51,16 +51,18 @@ fi
 
 echo ""
 case "$MODE" in
-  update)  echo "▶ 当前模式：[2] 全量更新并编译" ;;
+  update)  echo "▶ 当前模式：[2] 仅更新规则并编译，保留 JS" ;;
   scripts) echo "▶ 当前模式：[3] 仅更新 JS 脚本" ;;
   dedup)   echo "▶ 当前模式：[4] 清理重复域名/IP 等冗余规则（顶部优先保留）" ;;
   *)       echo "▶ 当前模式：[1] 仅编译（本地已有缓存将跳过下载）" ;;
 esac
 echo ""
 
-python3 - "$LOCAL_DIR" "$TEMPLATE_CONF" "$OUT_CONF" "$MODE" <<'PYEOF'
+python3 - "$LOCAL_DIR" "$TEMPLATE_CONF" "$OUT_CONF" "$MODE" "$ICLOUD_SR_DIR" "$PROFILE_NAME" <<'PYEOF'
 import hashlib, ipaddress, os, re, subprocess, sys, tempfile
 from datetime import datetime
+from pathlib import Path
+import stat
 from urllib.parse import urlparse
 
 local_dir = sys.argv[1]
@@ -82,6 +84,90 @@ VALID_SR_TYPES = {
     "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD",
     "IP-CIDR", "IP-ASN", "USER-AGENT", "URL-REGEX", "GEOIP", "DST-PORT", "PROTOCOL"
 }
+
+cloud = Path(sys.argv[5])
+profile = sys.argv[6]
+ca = re.compile(r"(?im)^[ \t]*(ca-passphrase|ca-p12)[ \t]*=[ \t]*([^\r\n]*)$")
+def atomic(path, data, private=False):
+    path = Path(path)
+    if path.is_symlink():
+        sys.exit(f"拒绝覆盖符号链接: {path}")
+    if path.exists() and path.read_bytes()==data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+        os.fchmod(tmp.fileno(), 0o600 if private else (stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644))
+    try:
+        os.replace(tmp.name,path)
+    finally:
+        if os.path.exists(tmp.name): os.unlink(tmp.name)
+
+def validate(lines):
+    text="\n".join(lines)
+    if any(v.strip() for k,v in ca.findall(text)):
+        sys.exit("项目模板和编译产物不能包含 CA 密钥，停止写入。")
+    groups={}
+    for line in text.split("[Proxy Group]")[-1].split("[Rule]")[0].splitlines():
+        k,_,v=line.partition("=")
+        groups[k.strip()]=[a.strip() for a in v.split(",")]
+    for k,sel in {"applemap":"VLESS-美国08","APPE":"applemap","AI":"PROXY"}.items():
+        opts=groups.get(k,[])
+        if sel not in opts or [x for x in opts if x.startswith("policy-select-name=")]!=["policy-select-name="+sel]:
+            sys.exit(f"分组 {k} 应选 {sel}，已中止。")
+    must=["[Rule]","[MITM]","enable = true","hostname = gs-loc.apple.com, gsp-ssl.ls.apple.com, gspe35-ssl.ls.apple.com",
+          "country_code=US","script-path=Script/geo_manifest.js","script-path=Script/wloc.js",
+          "DOMAIN-SUFFIX,chatgpt.com,PROXY","DOMAIN-SUFFIX,openai.com,PROXY","DOMAIN-SUFFIX,apple.news,applemap",
+          "DOMAIN-WILDCARD,news-*.apple.com,applemap","DOMAIN-SUFFIX,ls.apple.com,applemap","DOMAIN,gateway.icloud.com,applemap",
+          "DOMAIN,guzzoni.apple.com,APPE","DOMAIN-SUFFIX,smoot.apple.com,APPE","DOMAIN-KEYWORD,siri,APPE",
+          "DOMAIN-SUFFIX,apple-relay.cloudflare.com,APPE","DOMAIN-SUFFIX,apple-relay.fastly-edge.com,APPE"]
+    for entry in must:
+        if entry not in text: sys.exit(f"缺少固定配置 {entry}，已中止。")
+
+def publish(lines):
+    validate(lines)
+    data=("\n".join(lines)+"\n").encode()
+    local=Path(out_conf)
+    if local.exists() and any(v.strip() for k,v in ca.findall(local.read_text())):
+        sys.exit("项目输出中已有私有证书，停止覆盖。")
+    outputs=[(local,data,False)]
+    if cloud.is_dir():
+        # 旧文件兼容原有订阅。对用户导出的已签名 Siri 配置只更新规则段，
+        # 不复制 CA 到项目，不修改应用数据库、节点、MITM、脚本或证书。
+        for dst in (cloud/local.name,cloud/profile):
+            old=dst.read_text() if dst.exists() else ""
+            keys={k.lower() for k,v in ca.findall(old) if v.strip()}
+            if keys and len(keys)!=2: sys.exit(f"{dst.name} 证书不完整，停止同步。")
+            if dst.name==profile and not keys:
+                print(f"  [保留] 未发现带 CA 的 {profile}，不生成空证书同名文件。需要时请从小火箭导出一次到 iCloud 的 Shadowrocket 文件夹。")
+                continue
+            if keys:
+                rule=re.compile(r"(?ims)^\[Rule\][ \t]*\r?\n.*?(?=^\[[^\]\r\n]+\][ \t]*\r?$|\Z)")
+                if len(rule.findall(old))!=1 or len(rule.findall(data.decode()))!=1:
+                    sys.exit(f"{dst.name} 规则段异常，保留原件。")
+                if dst.name==profile and "[proxy group]" not in old.lower():
+                    sys.exit("缺少分组，停止更新。")
+                merged=rule.sub(lambda _: rule.search(data.decode()).group(),old)
+                if ca.findall(old)!=ca.findall(merged):sys.exit("证书校验失败，停止同步。")
+                if dst.name==profile:
+                    # 只合并规则；导出文件中用户自己的分组顺序、默认选择和脚本格式原样保留。
+                    for group in ("applemap","APPE","AI"):
+                        if not re.search(r"(?im)^\s*"+group+r"\s*=",merged):
+                            sys.exit(f"导出配置缺少分组 {group}，停止更新。")
+                outputs.append((dst,merged.encode(),True))
+            else:
+                outputs.append((dst,data,False))
+    for dest,contents,private in outputs:
+        atomic(dest,contents,private)
+        print("  [OK]",dest,"（仅更新规则，保留证书及其他设置）" if private else "")
+    if cloud.is_dir() and mode!="dedup":sync_scripts(False)
+
+def sync_scripts(replace):
+    for fname in sorted(set(script_name_map.values())):
+        src=Path(scripts_dir)/fname
+        dst=cloud/"Script"/fname
+        if replace or not dst.exists():
+            atomic(dst,src.read_bytes())
 
 def deduplicate_conf_lines(lines):
     """在 [Rule] 段中执行严格顶部优先去重：
@@ -166,8 +252,7 @@ if mode == "dedup":
         orig_lines = [l.rstrip("\r\n") for l in f]
     cleaned, kept, rm_exact, rm_cov = deduplicate_conf_lines(orig_lines)
     total_rm = rm_exact + rm_cov
-    with open(out_conf, "w", encoding="utf-8") as f:
-        f.write("\n".join(cleaned) + "\n")
+    publish(cleaned)
     print(f"  [OK] 去重完成！保留有效规则: {kept} 条")
     print(f"       ↳ 共删除冗余规则: {total_rm} 条（完全重复: {rm_exact} 条 | 被前序 DOMAIN-SUFFIX 覆盖: {rm_cov} 条）")
     sys.exit(0)
@@ -224,7 +309,7 @@ def ensure_file(url, dest, label, force_download):
     if not force_download and os.path.exists(dest) and os.path.getsize(dest) > 0:
         dl_skip += 1
         return True
-    with tempfile.NamedTemporaryFile(delete=False) as tf:
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(dest),delete=False) as tf:
         tmp_path = tf.name
     try:
         res = subprocess.run(
@@ -232,7 +317,13 @@ def ensure_file(url, dest, label, force_download):
             capture_output=True, text=True
         )
         code = res.stdout.strip()
-        if code == "200" and os.path.getsize(tmp_path) > 0:
+        if res.returncode==0 and code=="200" and os.path.getsize(tmp_path)>0:
+            payload=Path(tmp_path).read_text(encoding="utf-8-sig")
+            if payload.lstrip().startswith("<"): raise ValueError("不是有效的规则或脚本")
+            if dest.endswith(".js"):
+                if "$done" not in payload: raise ValueError("非 Shadowrocket 脚本")
+            elif not any(x.split(",")[0].strip().upper() in VALID_SR_TYPES.union(QX_TYPE_MAP) and "," in x for x in payload.splitlines()):
+                raise ValueError("未找到有效规则")
             os.replace(tmp_path, dest)
             with open(dest, "r", encoding="utf-8", errors="replace") as f:
                 cnt = sum(1 for _ in f)
@@ -255,15 +346,20 @@ def ensure_file(url, dest, label, force_download):
             except OSError:
                 pass
 
-force_scripts = mode in ("update", "scripts")
+force_scripts = mode == "scripts"
 print(f"【1/3】检查/更新 JS 脚本（模板共引用 {len(script_urls)} 个）...")
 for u in script_urls:
     fname = script_name_map[u]
-    ensure_file(u, os.path.join(scripts_dir, fname), fname, force_scripts)
+    path=os.path.join(scripts_dir,fname)
+    if not force_scripts and not (os.path.isfile(path) and os.path.getsize(path)):
+        sys.exit(f"缺少本地脚本 {fname}，请先选 [3]，不覆盖工作配置。")
+    ensure_file(u, path, fname, force_scripts)
 if not force_scripts and dl_ok == 0 and dl_fail == 0:
     print("  [跳过] 全部脚本本地已存在，无需下载")
 
 if mode == "scripts":
+    if dl_fail:sys.exit("脚本更新不完整，未同步至 iCloud。")
+    if cloud.is_dir():sync_scripts(True)
     print(f"\n  [脚本统计] 更新成功: {dl_ok} | 失败: {dl_fail}")
     sys.exit(0)
 
@@ -273,7 +369,9 @@ print("")
 print(f"【2/3】检查/更新规则集（模板共引用 {len(rule_urls)} 份）...")
 for u in rule_urls:
     fname = rule_name_map[u]
-    ensure_file(u, os.path.join(rules_dir, fname), fname, force_rules)
+    path=os.path.join(rules_dir,fname)
+    if not ensure_file(u,path,fname,force_rules) and not (os.path.isfile(path) and os.path.getsize(path)):
+        sys.exit(f"规则 {fname} 缺失且无缓存，保留上次配置。")
 if not force_rules and dl_ok == prev_ok and dl_fail == prev_fail:
     print("  [跳过] 全部规则集本地已存在，无需下载")
 
@@ -329,6 +427,7 @@ for line in tpl_lines:
                 expanded_sets += 1
                 total_rules += len(rules)
                 out_lines.append(f"# --- 展开自 {fname} | 策略: {policy} | 共 {len(rules)} 条 ---")
+                if not rules:sys.exit("空规则集，停止发布："+os.path.basename(parts[1]))
                 out_lines.extend(rules)
                 continue
         elif s.upper().startswith("LOCAL-RULE-SET,"):
@@ -339,6 +438,7 @@ for line in tpl_lines:
                 expanded_sets += 1
                 total_rules += len(rules)
                 out_lines.append(f"# --- 展开自 {os.path.basename(rel_path)} | 策略: {policy} | 共 {len(rules)} 条 ---")
+                if not rules:sys.exit("空规则集，停止发布："+os.path.basename(parts[1]))
                 out_lines.extend(rules)
                 continue
         m = script_re.search(line)
@@ -349,90 +449,14 @@ for line in tpl_lines:
             localized_scripts += 1
     out_lines.append(line)
 
-with open(out_conf, "w", encoding="utf-8") as f:
-    f.write("\n".join(out_lines) + "\n")
+publish(out_lines)
 
 print(f"  [OK] 已展开 {expanded_sets} 份规则集（共 {total_rules} 条规则），已本地化 {localized_scripts} 条脚本规则")
 print(f"  [缓存统计] 下载: {dl_ok} | 复用本地缓存: {dl_skip} | 失败: {dl_fail}")
 PYEOF
 
-PY_EXIT=$?
-if [[ "$PY_EXIT" -ne 0 ]]; then
-  echo ""
-  echo "  [中止] 执行未完成，请检查上述提示。"
-  if [[ -z "${1:-}" ]]; then
-    read -n 1 -s -r -p "按任意键关闭窗口..."
-    echo ""
-  fi
-  exit "$PY_EXIT"
-fi
-
-echo ""
-echo "【同步输出】"
-if [[ "$MODE" == "scripts" ]]; then
-  if [[ -d "$ICLOUD_SR_DIR" ]]; then
-    mkdir -p "$ICLOUD_SCRIPT_DIR"
-    if ls "$LOCAL_SCRIPTS/"*.js >/dev/null 2>&1; then
-      cp -f "$LOCAL_SCRIPTS/"*.js "$ICLOUD_SCRIPT_DIR/"
-      echo "  [OK] 已同步最新脚本至: $ICLOUD_SCRIPT_DIR"
-    fi
-  else
-    echo "  [提示] 未找到 iCloud Shadowrocket 目录，最新脚本已保存在: $LOCAL_SCRIPTS"
-  fi
-  echo ""
-  echo "=================================================="
-  echo "  JS 脚本更新完成！在 Shadowrocket 重新编译配置或重连即可生效"
-  echo "=================================================="
-else
-  echo "  ★ 生成配置名称: $OUT_NAME"
-  echo "  ★ 本地生成路径: $OUT_CONF"
-
-  mkdir -p "$TARGET_LOCALIZE_DIR"
-  if [[ "$LOCAL_DIR" != "$TARGET_LOCALIZE_DIR" ]]; then
-    cp -f "$OUT_CONF" "$TARGET_LOCALIZE_DIR/$OUT_NAME"
-    echo "  [OK] 已覆盖复制到: $TARGET_LOCALIZE_DIR/$OUT_NAME"
-  else
-    echo "  [OK] 已直接覆盖输出到 localize 目录: $OUT_CONF"
-  fi
-
-  if [[ -d "$ICLOUD_SR_DIR" ]]; then
-    mkdir -p "$ICLOUD_SCRIPT_DIR"
-    if ls "$LOCAL_SCRIPTS/"*.js >/dev/null 2>&1; then
-      cp -f "$LOCAL_SCRIPTS/"*.js "$ICLOUD_SCRIPT_DIR/"
-      echo "  [OK] 已同步脚本至: $ICLOUD_SCRIPT_DIR"
-    fi
-    python3 - "$OUT_CONF" "$ICLOUD_SR_DIR/$OUT_NAME" <<'PYCA'
-import os, re, sys
-src, dst = sys.argv[1], sys.argv[2]
-with open(src, "r", encoding="utf-8") as f:
-    src_text = f.read()
-ca_lines = []
-if os.path.exists(dst):
-    with open(dst, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if re.match(r"^\s*ca-(?:passphrase|p12)\s*=\s*\S+", line):
-                ca_lines.append(line.rstrip("\r\n"))
-if ca_lines:
-    src_lines = [l for l in src_text.splitlines() if not re.match(r"^\s*ca-(?:passphrase|p12)\s*=", l)]
-    src_lines.extend(ca_lines)
-    out_text = "\n".join(src_lines) + "\n"
-else:
-    out_text = src_text
-with open(dst, "w", encoding="utf-8") as f:
-    f.write(out_text)
-print(f"  [OK] 已同步至: {dst}" + ("（已自动保留原有 CA 证书）" if ca_lines else "（注意：目标配置尚未包含 CA 证书，请在 Shadowrocket 中生成/信任）"))
-PYCA
-  fi
-
-  echo ""
-  echo "=================================================="
-  echo "  全部完成！生成文件：$OUT_NAME"
-  echo "  下一步：打开 Shadowrocket -> 配置 -> 点击 $OUT_NAME -> 使用配置 / 编译配置"
-  echo "=================================================="
-fi
-
-if [[ -z "${1:-}" ]]; then
-  echo ""
-  read -n 1 -s -r -p "按任意键关闭窗口..."
+echo "完成：日常更新选 [2]，仅 [3] 替换 JS。小火箭内已导入的配置不会自动重载。"
+if [[ -z "${1:-}" && -t 0 ]]; then
+  read -n 1 -s -r -p "按任意键关闭窗口..." || true
   echo ""
 fi
